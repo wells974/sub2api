@@ -59,18 +59,81 @@ func (r *accountOpsRepository) GroupFallbackOptions(ctx context.Context) ([]serv
 	}
 	return options, rows.Err()
 }
-func (r *accountOpsRepository) SaveGroupFallback(ctx context.Context, c service.GroupFallbackConfig, previous string) (bool, error) {
+
+// Only enabled rules reserve accounts; observation and disabled policies can overlap.
+func enabledGroupFallbackAccounts(c service.GroupFallbackConfig) []int64 {
+	var ids []int64
+	if c.Enabled {
+		for _, rule := range c.Rules {
+			if rule.Policy.Enabled {
+				ids = append(ids, rule.Policy.AccountIDs...)
+			}
+		}
+	}
+	return ids
+}
+
+func groupFallbackReservations(ctx context.Context, tx *sql.Tx) (map[int64]bool, error) {
+	var raw []byte
+	err := tx.QueryRowContext(ctx, "SELECT value::jsonb->'config' FROM settings WHERE key=$1", groupFallbackKey).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var config service.GroupFallbackConfig
+	if err := json.Unmarshal(raw, &config); err != nil {
+		return nil, err
+	}
+	reserved := make(map[int64]bool)
+	for _, id := range enabledGroupFallbackAccounts(config) {
+		reserved[id] = true
+	}
+	return reserved, nil
+}
+
+// Concurrent cross-policy saves read each other's reservations and write their
+// own in SERIALIZABLE transactions. PostgreSQL rejects one if both claim a key.
+func fallbackSaveError(err error, conflict error) error {
+	var pgErr interface{ SQLState() string }
+	if errors.As(err, &pgErr) && pgErr.SQLState() == "40001" {
+		return conflict
+	}
+	return err
+}
+
+func (r *accountOpsRepository) SaveGroupFallback(ctx context.Context, c service.GroupFallbackConfig, previous string) (saved bool, err error) {
+	defer func() { err = fallbackSaveError(err, service.ErrGroupFallbackConflict) }()
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if ids := enabledGroupFallbackAccounts(c); len(ids) != 0 {
+		var claimed bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		    SELECT 1 FROM ai_ops_fallback_policies p, jsonb_array_elements(p.config->'backups') b
+		    WHERE p.config->>'mode'='automatic' AND (b->>'account_id')::bigint=ANY($1::bigint[])
+		)`, pq.Array(ids)).Scan(&claimed)
+		if err != nil {
+			return false, err
+		}
+		if claimed {
+			return false, service.ErrFallbackBackupClaimed
+		}
+	}
 	raw, err := json.Marshal(service.GroupFallbackState{Config: c, Status: map[int64]service.OpenAIAPIKeyFallbackStatus{}})
 	if err != nil {
 		return false, err
 	}
 	var result sql.Result
 	if previous == "" {
-		result, err = r.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO NOTHING`, groupFallbackKey, string(raw))
+		result, err = tx.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO NOTHING`, groupFallbackKey, string(raw))
 	} else {
 		// Preserve observed history for retained groups, including checks that
 		// finished while the administrator was editing the configuration.
-		result, err = r.db.ExecContext(ctx, `UPDATE settings s SET value=jsonb_set($2::jsonb,'{status}',
+		result, err = tx.ExecContext(ctx, `UPDATE settings s SET value=jsonb_set($2::jsonb,'{status}',
 		  (SELECT COALESCE(jsonb_object_agg(entry.key,entry.value),'{}'::jsonb)
 		   FROM jsonb_each(s.value::jsonb->'status') entry
 		   WHERE entry.key IN (SELECT rule->>'group_id' FROM jsonb_array_elements($2::jsonb->'config'->'rules') rule)))::text,
@@ -80,7 +143,13 @@ func (r *accountOpsRepository) SaveGroupFallback(ctx context.Context, c service.
 		return false, err
 	}
 	n, err := result.RowsAffected()
-	return n == 1, err
+	if err != nil || n != 1 {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // Fence checks against edits and other replicas. Changes, scheduler events,

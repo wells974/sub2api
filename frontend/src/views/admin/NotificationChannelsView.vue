@@ -13,9 +13,9 @@
                   class="min-w-0 truncate text-sm font-medium" :title="remote.config.email_name || t('accountOps.providers.email')">{{ remote.config.email_name || t('accountOps.providers.email') }}</span><span
                   class="text-xs text-gray-500">{{ t(remote.config.recipient ? 'accountOps.channelConfigured' : 'accountOps.channelUnconfigured') }}</span>
               </div>
-              <p class="mt-2 truncate text-xs text-gray-500">{{ remote.config.email_name ? `${t('accountOps.providers.email')} · ` : '' }}{{ remote.config.recipient }}</p>
+              <ul class="mt-2 space-y-1 text-xs text-gray-500"><li v-for="recipient in emailRecipients" :key="recipient.toLowerCase()" class="break-all">{{ recipient }}</li></ul>
               <div class="mt-3 flex gap-4 text-xs"><button type="button" class="text-primary-600" data-testid="edit-email-channel"
-                  @click="showEmail = true">{{ t('common.edit') }}</button><button type="button" :disabled="mutating"
+                  @click="emailAddMode = false; showEmail = true">{{ t('common.edit') }}</button><button type="button" :disabled="mutating"
                   class="text-gray-500 hover:text-red-600 disabled:opacity-40" data-testid="delete-email-channel"
                   @click="removeEmail">{{ t('common.delete') }}</button></div>
             </div>
@@ -44,12 +44,12 @@
       <p class="mt-2">{{ t('accountOps.pool.bark') }}</p>
       <code class="mt-2 block break-all">{{ barkTemplate }}</code>
     </details>
-        <AccountOpsAddChannelDialog :show="showAddChannel" :email-configured="!!remote.config.recipient"
+        <AccountOpsAddChannelDialog :show="showAddChannel" :email-count="emailRecipients.length"
           :webhook-count="remote.config.webhooks?.length ?? 0" :encryption-configured="remote.encryption_key_configured === true"
           @close="showAddChannel = false" @select="addChannel" />
         <AccountOpsWebhookDialog :show="showWebhook" :hook="editingHook" :encryption-configured="remote.encryption_key_configured === true"
           :testing-id="testingId" @close="showWebhook = false" @saved="acceptConfig" @error="app.showError" @test="testWebhook" />
-        <AccountOpsEmailDialog :user-id="auth.user?.id" :show="showEmail" :config="remote.config" :smtp-configured="remote.smtp_configured"
+        <AccountOpsEmailDialog :user-id="auth.user?.id" :show="showEmail" :add-recipients="emailAddMode" :config="remote.config" :smtp-configured="remote.smtp_configured"
           @close="showEmail = false" @saved="acceptConfig" @error="app.showError" />
     </section>
   </AppLayout>
@@ -64,6 +64,7 @@ import AccountOpsWebhookDialog from '@/components/admin/operations/AccountOpsWeb
 import { barkTemplate } from '@/components/admin/operations/AccountOpsBarkSound.vue'
 import AccountOpsEmailDialog from '@/components/admin/operations/AccountOpsEmailDialog.vue'
 import AccountOpsAddChannelDialog from '@/components/admin/operations/AccountOpsAddChannelDialog.vue'
+import { accountOpsRecipients, MAX_ACCOUNT_OPS_RECIPIENTS } from '@/utils/accountOpsRecipients'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
@@ -77,7 +78,9 @@ const editingHook = ref<AccountOpsWebhook | null>(null)
 const showEmail = ref(false), showWebhook = ref(false), showAddChannel = ref(false)
 const mutating = ref(false), error = ref(''), testingId = ref<string | null>(null)
 let generation = 0
-const canAddChannel = computed(() => remote.value && (!remote.value.config.recipient ||
+const emailAddMode = ref(false)
+const emailRecipients = computed(() => accountOpsRecipients(remote.value?.config.recipient ?? ''))
+const canAddChannel = computed(() => remote.value && (emailRecipients.value.length < MAX_ACCOUNT_OPS_RECIPIENTS ||
   (remote.value.encryption_key_configured && (remote.value.config.webhooks?.length ?? 0) < 5)))
 const message = (e: unknown) => extractApiErrorMessage(e, t('accountOps.saveFailed'))
 
@@ -104,10 +107,16 @@ function editWebhook(hook: AccountOpsWebhook | null) {
   editingHook.value = hook
   showWebhook.value = true
 }
-function addChannel(provider: 'email' | 'webhook') {
-  if (!remote.value || !canAddChannel.value) return
-  if (provider === 'email' && !remote.value.config.recipient) showEmail.value = true
-  if (provider === 'webhook' && remote.value.encryption_key_configured && (remote.value.config.webhooks?.length ?? 0) < 5) editWebhook(null)
+function addChannel(provider: 'email'|'webhook') {
+  if (!remote.value) return
+  if (provider === 'email') {
+    if (emailRecipients.value.length >= MAX_ACCOUNT_OPS_RECIPIENTS) return
+    emailAddMode.value = true
+    showEmail.value = true
+  } else {
+    if (remote.value.encryption_key_configured !== true || (remote.value.config.webhooks?.length ?? 0) >= 5) return
+    editWebhook(null)
+  }
   showAddChannel.value = false
 }
 function acceptConfig(config: AccountOpsConfig) {

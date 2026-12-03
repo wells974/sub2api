@@ -27,6 +27,12 @@ func TestOAuth429HTTPParsedModelSurvivesStreamingAndLargeBody(t *testing.T) {
 			repo, a, _ := oauth429Fixture(t, nil)
 			_, err := integrationDB.ExecContext(t.Context(), `UPDATE accounts SET credentials=jsonb_set(credentials,'{model_mapping}','{"alias-*":"gpt-6-astra","gpt-6-luna":"gpt-6-luna"}') WHERE id=$1`, a.ID)
 			require.NoError(t, err)
+			// This case tests wire metadata with a stable mapping. Put the fixture
+			// outside the epoch fence's DB round-trip uncertainty before sending
+			// exactly MinSamples requests; transition rejection has separate tests.
+			_, err = integrationDB.ExecContext(t.Context(), `UPDATE oauth_429_account_epochs
+				SET valid_since=clock_timestamp()-interval '1 minute' WHERE account_id=$1`, a.ID)
+			require.NoError(t, err)
 			runner, calls, _ := oauth429Runner(t, repo, []string{"429", "429", "429", "429", "429"})
 			runner.StartOAuth429Worker()
 			defer runner.Stop()

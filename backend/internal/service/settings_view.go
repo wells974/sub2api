@@ -46,6 +46,9 @@ type SystemSettings struct {
 	SMTPFrom               string
 	SMTPFromName           string
 	SMTPUseTLS             bool
+	EmailProvider          string
+	ResendAPIKeyConfigured bool
+	ResendAPIKeyEncrypted  string
 
 	TurnstileEnabled                       bool
 	TurnstileSiteKey                       string
@@ -353,6 +356,7 @@ type SystemSettings struct {
 	AccountSchedulingThresholds map[string]int `json:"account_scheduling_thresholds"`
 
 	// 允许终端用户在用量页查看自己的失败请求
+	ErrorRequestsBalanceMode    string
 	AllowUserViewErrorRequests  bool
 	SmartOpsHiddenMenuItems     []string // Sidebar presentation only; does not disable jobs or routes.
 	RequestCaptureEnabled       bool
@@ -434,6 +438,7 @@ type PublicSettings struct {
 	WeChatOAuthMPEnabled     bool
 	WeChatOAuthMobileEnabled bool
 	BackendModeEnabled       bool
+	MCPEnabled               bool // 由部署配置 MCP_PUBLIC_URL 决定，不可在后台修改
 	PaymentEnabled           bool
 	PaymentBalanceDisabled   bool
 	OIDCOAuthEnabled         bool

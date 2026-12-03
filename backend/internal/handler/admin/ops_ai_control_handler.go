@@ -35,6 +35,8 @@ func (h *OpsHandler) aiOpsControl(c *gin.Context, requireEnabled bool) (service.
 
 func aiOpsControlError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, service.ErrFallbackBackupClaimed):
+		response.ErrorFrom(c, err)
 	case errors.Is(err, service.ErrAIOpsConflict):
 		response.ErrorWithDetails(c, http.StatusConflict, "The policy, proposal or account changed; refresh before continuing", "AI_OPS_CONFLICT", nil)
 	case errors.Is(err, service.ErrAIOpsBlocked):

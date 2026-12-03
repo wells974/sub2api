@@ -11,6 +11,10 @@ import (
 	"github.com/google/uuid"
 )
 
+var ErrFallbackBackupClaimed = infraerrors.Conflict("FALLBACK_BACKUP_CLAIMED", "Backup account is assigned to the other automatic fallback. Disable that rule or select a different account.")
+
+var ErrGroupFallbackConflict = infraerrors.Conflict("GROUP_FALLBACK_CONFLICT", "Configuration changed. Reload before saving.")
+
 type GroupFallbackRule struct {
 	GroupID int64                      `json:"group_id"`
 	Policy  OpenAIAPIKeyFallbackConfig `json:"policy"`
@@ -114,7 +118,7 @@ func (s *AccountOpsService) SaveGroupFallback(ctx context.Context, c GroupFallba
 	c.Revision = uuid.NewString()
 	saved, err := store.SaveGroupFallback(ctx, c, previous)
 	if err == nil && !saved {
-		err = infraerrors.Conflict("GROUP_FALLBACK_CONFLICT", "Configuration changed. Reload before saving.")
+		err = ErrGroupFallbackConflict
 	}
 	return c, err
 }

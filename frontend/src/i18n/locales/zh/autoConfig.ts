@@ -15,6 +15,7 @@ export default {
     conflict: '配置已被修改，请重新加载后再保存。',
     shared: '备用账号开启后需手动关闭。一个账号若属于多个分组，开启调度会对这些分组同时生效。',
   },
+  rpm: { label: 'RPM 限制', hint: 'OpenAI OAuth 首次配置时写入账号，默认 200；0 表示关闭。仅在启用首次配置后应用于新建或导入账号，不修改已有账号。', invalid: 'RPM 限制须为 0–10000 的整数' },
   apikeyDisposition: {
     timerSource: 'OAuth 首次配置自动处置',
     superseded: '账号已变更或配对关闭未执行，已跳过自动处置',

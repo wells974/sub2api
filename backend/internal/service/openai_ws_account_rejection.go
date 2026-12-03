@@ -109,8 +109,12 @@ func openAIWSReplayToolsPortable(tools gjson.Result) bool {
 	return true
 }
 
+// OpenAIWSSSEQuotaRejectedReason identifies only the certified HTTP acceleration retry.
+const OpenAIWSSSEQuotaRejectedReason GatewayFailureReason = "openai_http_ws_quota_rejected"
+
 type openAIWSHandshakeReplayKey struct{}
 type openAIWSHandshakeClientSourceKey struct{}
+type openAIWSFullHistoryClientSourceKey struct{}
 
 // PreserveOpenAIWSHandshakeClientSource freezes the portability decision before
 // the HTTP handler can omit, recover, normalize or project any client history.
@@ -119,6 +123,7 @@ func PreserveOpenAIWSHandshakeClientSource(c *gin.Context, raw []byte) {
 	if c != nil && c.Request != nil {
 		ctx := c.Request.Context()
 		c.Request = c.Request.WithContext(context.WithValue(ctx, openAIWSHandshakeClientSourceKey{}, openAIWSHandshakePayloadPortable(raw)))
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), openAIWSFullHistoryClientSourceKey{}, openAIWSFullHistoryPayloadPortable(raw)))
 	}
 }
 
@@ -218,6 +223,18 @@ func (e *openAIWSHandshakeAccountFailover) Unwrap() error { return e.cause }
 
 func isOpenAIExplicitStreamQuota(raw []byte) bool {
 	return openAIEncryptedJSONUnambiguous(raw) && isOpenAIExplicitQuota429(http.StatusTooManyRequests, nil, openAICapacityShedRuleBody(raw))
+}
+
+// An explicit contradictory status is not certified quota rejection evidence.
+// response.status is the Responses lifecycle string, not an HTTP status.
+func openAIWSStreamQuotaReplayStatus(raw []byte) bool {
+	for _, path := range []string{"status_code", "status", "error.status_code", "error.status", "response.status_code", "response.error.status_code", "response.error.status"} {
+		if value := gjson.GetBytes(raw, path); value.Exists() &&
+			(value.Type != gjson.Number || value.Raw != "429") {
+			return false
+		}
+	}
+	return true
 }
 
 func openAIWSHandshakeHasOpaqueResource(value gjson.Result, depth int) bool {
